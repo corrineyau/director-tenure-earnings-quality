@@ -1,0 +1,306 @@
+---
+output:
+  html_document:
+    self_contained: true
+    theme: null
+---
+
+<style>
+@page {
+  size: A4 landscape;
+  margin: 6mm;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  margin: 0 auto;
+  padding: 8px;
+  background: #F4F6F9;
+  color: #1C2833;
+  width: 100%;
+  max-width: 285mm;
+}
+.banner {
+  background: linear-gradient(135deg, #154360, #1F618D);
+  color: white;
+  padding: 10px 16px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+.banner h1 {
+  font-size: 18px;
+  margin: 0 0 3px 0;
+  line-height: 1.15;
+}
+.banner .authors {
+  font-size: 10.5px;
+  opacity: 0.95;
+}
+.takeaway-box {
+  background: #B03A2E;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  max-width: 34%;
+  line-height: 1.3;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.card {
+  background: white;
+  border-top: 4px solid #1F618D;
+  border-radius: 6px;
+  padding: 8px 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  font-size: 9px;
+  line-height: 1.3;
+}
+.card.grow {
+  flex: 1;
+}
+.card h2 {
+  color: #154360;
+  font-size: 11.5px;
+  margin: 0 0 5px 0;
+  border-bottom: 1.5px solid #D6EAF8;
+  padding-bottom: 3px;
+}
+.card ul {
+  padding-left: 13px;
+  margin: 4px 0 0 0;
+}
+.card li {
+  margin-bottom: 3px;
+}
+table {
+  font-size: 7.5px !important;
+  width: 100% !important;
+  margin: 0 0 5px 0 !important;
+}
+th, td {
+  padding: 2px 3px !important;
+}
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  out.width = "100%"
+)
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(fixest)
+library(modelsummary)
+library(kableExtra)
+
+master_data <- readRDS("~/Downloads/3112 project/master_data.rds")
+```
+
+<div class="banner">
+<div>
+<h1>Board Tenure, Earnings Quality, and Future Firm Performance</h1>
+<div class="authors">Yau Nga Sze &bull; Tsai Ching Man &bull; Law Long Yin Thomson &nbsp;|&nbsp; ACCT3112 Group 3</div>
+</div>
+<div class="takeaway-box">
+<strong>Key Finding:</strong> Longer board tenure improves 12-month BHAR and Future ROA while reducing total accruals, supporting the Experience Hypothesis.
+</div>
+</div>
+
+<div class="grid">
+
+<div class="col">
+<div class="card">
+<h2>1. Motivation &amp; Hypotheses</h2>
+<ul>
+<li><strong>Research Question:</strong> Do long-serving directors improve governance through accumulated expertise, or weaken oversight through reduced independence?</li>
+<li><strong>Experience Hypothesis:</strong> Deeper firm-specific knowledge strengthens advisory and monitoring (&beta;<sub>1</sub> &lt; 0 on accruals; &beta;<sub>1</sub> &gt; 0 on future performance).</li>
+<li><strong>Independence Hypothesis:</strong> Extended tenure fosters entrenchment and weaker monitoring (&beta;<sub>1</sub> &gt; 0 on accruals; &beta;<sub>1</sub> &lt; 0 on future performance).</li>
+</ul>
+</div>
+
+<div class="card grow">
+<h2>2. Data &amp; Empirical Design</h2>
+<ul>
+<li><strong>Sample:</strong> 18,304 U.S. non-financial, non-utility firm-year observations (2007&ndash;2025) merged across <strong>ISS Directors</strong>, <strong>Compustat</strong>, and <strong>CRSP</strong> (winsorized at 1%/99%).</li>
+<li><strong>Governance Metrics:</strong> Average tenure (mean 8.62 yrs), median tenure (7.54 yrs), long-tenure share (&gt;10 yrs, 30.6%), and refreshment rate (&le;3 yrs, 29.2%).</li>
+<li><strong>Fixed Effects:</strong> Two-digit SIC and year fixed effects with firm-clustered standard errors, controlling for Size, ROA, and Leverage.</li>
+</ul>
+</div>
+</div>
+
+<div class="col">
+<div class="card">
+<h2>3. Main Regression Results</h2>
+
+```{r main-models}
+m1 <- feols(Abs_DA ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m2 <- feols(bhar_12m ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m3 <- feols(Abs_TA_scaled ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m4 <- feols(future_roa ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+
+modelsummary(
+  list(
+    "(1) |DA|" = m1,
+    "(2) 12M BHAR" = m2,
+    "(3) |Total Acc|" = m3,
+    "(4) Future ROA" = m4
+  ),
+  stars = c("*" = 0.1, "**" = 0.05, "***" = 0.01),
+  coef_rename = c(
+    "avg_tenure" = "Average Tenure",
+    "Size" = "Size",
+    "ROA" = "ROA",
+    "Leverage" = "Leverage"
+  ),
+  gof_map = c("nobs", "r.squared"),
+  output = "kableExtra",
+  escape = FALSE
+) %>%
+  kable_styling(full_width = TRUE)
+```
+
+<ul>
+<li><strong>Earnings Quality:</strong> Insignificant for |DA| (&beta; = &minus;0.002), but significantly negative for |Total Accruals| (&beta; = &minus;0.001***).</li>
+<li><strong>Future Performance:</strong> Significantly positive for 12-month BHAR (&beta; = 0.002\*\*) and Future ROA (&beta; = 0.001\*\*\*).</li>
+</ul>
+</div>
+
+<div class="card grow">
+<h2>4. Visual Evidence</h2>
+
+```{r fig-bhar, fig.width=6.5, fig.height=1.85}
+master_data %>%
+  filter(!is.na(avg_tenure), !is.na(bhar_12m)) %>%
+  mutate(bin = ntile(avg_tenure, 20)) %>%
+  group_by(bin) %>%
+  summarise(mean_tenure = mean(avg_tenure), mean_bhar = mean(bhar_12m), .groups = "drop") %>%
+  ggplot(aes(x = mean_tenure, y = mean_bhar)) +
+  geom_point(color = "#1F618D", size = 1.8) +
+  geom_smooth(method = "lm", se = TRUE, color = "#B03A2E", linewidth = 0.85) +
+  labs(
+    title = "Average Board Tenure vs. 12-Month BHAR (20 Bins)",
+    x = "Average Board Tenure (Years)",
+    y = "Mean 12-Month BHAR"
+  ) +
+  theme_minimal(base_size = 8.5) +
+  theme(plot.margin = margin(t = 3, r = 5, b = 3, l = 10))
+```
+
+```{r fig-terciles, fig.width=6.8, fig.height=2.15}
+tercile_levels <- c("Low Tenure", "Medium Tenure", "High Tenure")
+
+tercile_df <- master_data %>%
+  filter(!is.na(avg_tenure)) %>%
+  mutate(
+    tenure_group = if ("tenure_group" %in% names(.)) {
+      factor(as.character(tenure_group), levels = tercile_levels)
+    } else {
+      factor(ntile(avg_tenure, 3), levels = 1:3, labels = tercile_levels)
+    }
+  ) %>%
+  filter(!is.na(tenure_group)) %>%
+  group_by(tenure_group) %>%
+  summarise(
+    `|Discretionary Accruals|` = mean(Abs_DA, na.rm = TRUE),
+    `|Scaled Total Accruals|` = mean(Abs_TA_scaled, na.rm = TRUE),
+    `12-Month BHAR` = mean(bhar_12m, na.rm = TRUE),
+    `Future ROA (t+1)` = mean(future_roa, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(-tenure_group, names_to = "Metric", values_to = "Mean_Value")
+
+ggplot(tercile_df, aes(x = tenure_group, y = Mean_Value, fill = tenure_group)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  facet_wrap(~Metric, scales = "free_y", ncol = 2) +
+  scale_fill_manual(values = c("#5DADE2", "#2874A6", "#1B4F72")) +
+  labs(
+    title = "Portfolio Comparison Across Board Tenure Terciles",
+    x = NULL,
+    y = "Portfolio Mean"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    axis.text.x = element_text(angle = 15, hjust = 1),
+    plot.margin = margin(t = 3, r = 5, b = 3, l = 12)
+  )
+```
+
+</div>
+</div>
+
+<div class="col">
+<div class="card">
+<h2>5. Refreshment &amp; Robustness</h2>
+
+```{r robust-models}
+m2_ref <- feols(bhar_12m ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m4_ref <- feols(future_roa ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r2_med <- feols(bhar_12m ~ median_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r4_med <- feols(future_roa ~ median_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r2_lt  <- feols(bhar_12m ~ long_tenure_pct + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r4_lt  <- feols(future_roa ~ long_tenure_pct + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+
+modelsummary(
+  list(
+    "BHAR (Ref)" = m2_ref,
+    "ROA (Ref)" = m4_ref,
+    "BHAR (Med)" = r2_med,
+    "ROA (Med)" = r4_med,
+    "BHAR (Long%)" = r2_lt,
+    "ROA (Long%)" = r4_lt
+  ),
+  stars = c("*" = 0.1, "**" = 0.05, "***" = 0.01),
+  coef_rename = c(
+    "refreshment_rate" = "Refreshment Rate",
+    "median_tenure" = "Median Tenure",
+    "long_tenure_pct" = "Long Tenure %",
+    "Size" = "Size",
+    "ROA" = "ROA",
+    "Leverage" = "Leverage"
+  ),
+  gof_map = c("nobs", "r.squared"),
+  output = "kableExtra",
+  escape = FALSE
+) %>%
+  kable_styling(full_width = TRUE)
+```
+
+<ul>
+<li><strong>Board Refreshment (Table 4):</strong> Higher refreshment lowers <strong>12-month BHAR</strong> (&minus;0.025\*) and <strong>Future ROA</strong> (&minus;0.015\*\*\*), showing rapid turnover erodes continuity.</li>
+<li><strong>Alternative Tenure Proxies (Table 5):</strong> Median tenure and long-tenure share (&gt;10 yrs) reinforce higher future stock returns and operating profitability.</li>
+</ul>
+</div>
+
+<div class="card grow">
+<h2>6. Implications &amp; Conclusion</h2>
+<ul>
+<li><strong>Experience Outweighs Entrenchment:</strong> Board continuity supports operating profitability and returns without impairing accrual quality.</li>
+<li><strong>Policy Takeaway:</strong> Rigid term limits or aggressive board refreshment risk sacrificing valuable institutional memory.</li>
+<li><strong>References:</strong> Dechow et al. (1995); Dou et al. (2015); Huang &amp; Hilary (2018); Kothari et al. (2005); Livnat et al. (2021); Sharma &amp; Iselin (2012); Sloan (1996); Vafeas (2003).</li>
+</ul>
+</div>
+</div>
+
+</div>
