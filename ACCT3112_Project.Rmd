@@ -1,0 +1,1489 @@
+---
+title: "ACCT3112 Final Project Group 3"
+author: "Yau Nga Sze, Tsai Ching Man, Law Long Yin Thomson"
+date: "2026-12-01"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(DBI)
+library(tidyverse)
+library(lubridate)
+library(knitr)
+library(RPostgres)
+library(dbplyr)
+library(dplyr)
+library(readr)
+library(janitor)
+library(fixest)
+library(modelsummary)
+library(kableExtra)
+```
+
+
+```{r, eval = FALSE, include = FALSE}
+wrds <- dbConnect(
+  Postgres(),
+  host = "wrds-pgdata.wharton.upenn.edu",
+  port = 9737,
+  sslmode = "require",
+  dbname = "wrds",
+  user = "/",
+  password = "/"
+)
+```
+
+
+```{r, eval = FALSE, include = FALSE}
+iss_raw <- wrds %>%
+
+  tbl(in_schema("risk_directors", "rmdirectors")) %>%
+
+  filter(
+    year >= 2007,
+    year <= 2025
+  ) %>%
+
+  select(
+
+    year,
+    meetingdate,
+
+    company_id,
+    cusip,
+    ticker,
+    name,
+
+    director_detail_id,
+    fullname,
+
+    dirsince,
+    age,
+
+    classification,
+
+    audit_membership,
+    comp_membership,
+    nom_membership,
+    cg_membership,
+
+    outside_public_boards
+
+  ) %>%
+
+  collect()
+```
+
+```{r, eval = FALSE, include = FALSE}
+saveRDS(
+  iss_raw,
+  "iss_raw.rds"
+)
+```
+
+```{r, echo=FALSE}
+iss_raw <- readRDS("iss_raw.rds")
+```
+
+
+```{r, echo=FALSE}
+iss <- iss_raw %>%
+
+  mutate(
+    tenure = year - dirsince
+  )
+```
+
+```{r, echo=FALSE}
+iss <- iss %>%
+
+  filter(
+    tenure >= 0,
+    tenure <= 50
+  )
+```
+
+```{r, echo=FALSE}
+iss <- iss %>%
+  mutate(
+    age =
+      ifelse(
+        age > 120,
+        NA,
+        age
+      )
+  )
+```
+
+
+
+
+```{r, echo=FALSE}
+governance <- iss %>%
+  group_by(
+    company_id,
+    year,
+    cusip,
+    ticker,
+    name
+  ) %>%
+  summarise(
+
+    avg_tenure =
+      mean(tenure, na.rm = TRUE),
+
+    median_tenure =
+      median(tenure, na.rm = TRUE),
+
+    long_tenure_pct =
+      mean(tenure > 10, na.rm = TRUE),
+
+    refreshment_rate =
+      mean(tenure <= 3, na.rm = TRUE),
+
+    board_size =
+      n(),
+
+    avg_age =
+      mean(age, na.rm = TRUE),
+
+    independent_pct =
+      mean(
+        classification %in%
+          c("I", "I-NED"),
+        na.rm = TRUE
+      ),
+
+    avg_outside_boards =
+      mean(
+        outside_public_boards,
+        na.rm = TRUE
+      ),
+
+    .groups = "drop"
+  )
+```
+
+```{r, echo=FALSE}
+saveRDS(
+  governance,
+  "governance_variables.rds"
+)
+
+write.csv(
+  governance,
+  "governance_variables.csv",
+  row.names = FALSE
+)
+```
+
+# 1. Introduction
+
+
+## 1.1 Research Motivation
+
+Corporate boards play a critical role in monitoring management and protecting shareholder interests. One important governance characteristic that has received considerable attention in both academic research and practice is director tenure. While long-serving directors may accumulate valuable firm-specific knowledge and experience, lengthy board tenure may also reduce director independence and weaken monitoring effectiveness. As a result, whether longer board tenure improves or impairs corporate governance remains an open empirical question.
+
+
+## 1.2 Research Question
+
+This study investigates whether long-serving directors improve corporate governance through accumulated experience or whether extended board tenure reduces independence and monitoring effectiveness. Specifically, we examine the association between board tenure, earnings quality, and future firm performance.
+
+
+## 1.3 Contribution
+
+Existing arguments suggest that board tenure may have both beneficial and detrimental effects. Rather than assuming a single directional relationship, this study considers competing theoretical perspectives and empirically examines which effect dominates.
+
+
+# 2. Literature Review and Hypothesis Development
+
+
+## 2.1 Director Tenure and Corporate Governance
+
+Director tenure refers to the length of time a director has served on a firm's board. Governance scholars have debated whether long-serving directors enhance board effectiveness through accumulated expertise or weaken governance through reduced independence.
+
+
+## 2.2 Competing Theories
+
+### 2.2.1 Experience Hypothesis
+
+The experience perspective argues that long-tenured directors develop deeper firm-specific knowledge, stronger understanding of management processes, and greater familiarity with industry conditions (Vafeas, 2003). These insights may improve board advisory functions and strengthen oversight, leading to higher earnings quality (Dou et al., 2015) and better firm performance (Livnat et al., 2021).
+
+Predictions: 
+
+- Higher earnings quality
+- Higher future stock returns
+- Higher future profitability
+
+
+### 2.2.2 Independence Hypothesis
+
+The independence perspective argues that directors who serve for extended periods may become more closely aligned with management (Vafeas, 2003). Reduced independence may weaken monitoring incentives and increase managerial discretion, potentially resulting in lower earnings quality (Sharma & Iselin, 2012) and poorer future performance (Huang & Hilary, 2018).
+
+Predictions:
+
+- Lower earnings quality
+- Lower future stock returns
+- Lower future profitability
+
+
+## 2.3 Hypothesis 1:
+
+**Board Tenure and Earnings Quality**
+
+**H1: Board tenure is associated with earnings quality, although the direction of the relationship is ultimately an empirical question.**
+
+
+\underline{Experience View}
+
+Expected:
+
+$$\beta_1 < 0$$
+
+because longer tenure may improve earnings quality and reduce discretionary accruals.
+
+
+\underline{Independence View}
+
+Expected:
+
+$$\beta_1 > 0$$
+
+because reduced monitoring may increase earnings management.
+
+
+## 2.4 Hypothesis 2:
+
+**Board Tenure and Future Performance**
+
+**H2: Board tenure is associated with future firm performance, although competing theories predict opposite effects.**
+
+\vspace{8pt}
+
+\underline{Experience View}
+
+Expected:
+
+$$\beta_1 > 0$$
+
+because long-tenured directors provide stability and expertise.
+
+
+\underline{Independence View}
+
+Expected:
+
+$$\beta_1 < 0$$
+
+because long-tenured boards become stale and less effective.
+
+
+## 2.5 Alternative Measures and Robustness
+
+To ensure the robustness of our findings, we employ multiple measures of board tenure, earnings quality, and future performance.
+
+Board Tenure:
+- Average board tenure
+- Median board tenure
+- Percentage of long-tenured directors
+
+Earnings Quality:
+- Absolute discretionary accruals
+- Total accruals scaled by assets
+
+Future Performance:
+- Future stock returns
+- Future ROA
+
+
+# 3. Data and Variable Construction
+
+## 3.1 ISS Directors Data
+
+This study begins with director-level governance data obtained from the ISS Directors database. The dataset contains detailed information on board members of U.S. publicly listed firms, including directors' service start dates, board classifications, age, and board memberships. Using this information, we construct measures of board tenure and board refreshment that capture the experience and composition of corporate boards. 
+
+The initial ISS sample spans the period from 2007 to 2025. Director-level observations are subsequently aggregated to the firm-year level, resulting in 28,343 firm-year observations. After aggregation, the governance dataset contains measures of board experience, board refreshment, board size, board independence, and director demographics. 
+
+Director tenure is calculated as:
+
+$$Tenure_i = Year - Dirsince_i$$
+
+where $Dirsince_i$ represents the year in which director $i$ first joined the board. This measure provides the foundation for all board tenure variables used throughout the analysis.
+
+
+## 3.2 Governance Variables
+
+To capture different dimensions of board experience and board renewal, we construct four primary governance measures.
+
+\vspace{8pt}
+
+\underline{Average Board Tenure}
+
+Average board tenure is calculated as the mean number of years directors have served on the board.
+
+Formula:
+
+$$AvgTenure = \frac{\sum_{i=1}^{N} Tenure_i}{N}$$
+
+* $N$ = number of directors on the board
+
+Average tenure serves as our primary proxy for board experience and accumulated firm-specific knowledge. 
+
+\vspace{8pt}
+
+\underline{Median Board Tenure}
+
+Median board tenure measures the median years of service across directors on a board.
+
+Formula:
+
+$$MedianTenure = Median(Tenure_i)$$
+
+Unlike average tenure, the median is less sensitive to extreme observations and therefore serves as a useful robustness measure.
+
+\vspace{8pt}
+
+\underline{Long-Tenure Director Percentage}
+
+Long-tenure director percentage measures the proportion of directors serving for more than ten years.
+
+Formula:
+
+$$LongTenurePct = \frac{\#(Tenure > 10)}{BoardSize}$$
+
+This variable captures the degree to which boards are dominated by long-serving directors and provides an alternative measure of board experience. 
+
+\vspace{8pt}
+
+\underline{Board Refreshment Rate}
+
+Board refreshment rate measures the proportion of directors serving for three years or less.
+
+Formula:
+
+$$RefreshmentRate = \frac{\#(Tenure \le 3)}{BoardSize}$$
+
+Higher values indicate greater board renewal and a higher presence of recently appointed directors. 
+
+Additional governance controls include board size, average director age, and the proportion of independent directors on each board.
+
+
+## 3.3 Compustat Data 
+
+## Data Description
+
+We obtain annual firm-level accounting data from Compustat Fundamentals Annual (`comp.funda`) covering fiscal years 2000–2025, retaining prior-year observations (`fyear - 1`) to construct lagged variables. Following standard accounting research conventions, we keep consolidated North American industrial filings (`indfmt = "INDL"`, `datafmt = "STD"`, `popsrc = "D"`, `consol = "C"`), exclude financial firms (SIC 6000–6999) and regulated utilities (SIC 4900–4999) due to distinct capital structures and regulatory rules, remove duplicate firm-year entries (`gvkey`, `fyear`), and require positive total assets (`AT`) and lagged total assets ($AT_{t-1}$).
+
+\vspace{8pt}
+
+The dataset includes firm and industry identifiers (`gvkey`, `datadate`, `fyear`, `sic`, `cusip`, `cik`) along with key accounting items: total assets (`AT`), net income (`NI`), operating cash flows (`OANCF`), sales (`SALE`), accounts receivable (`RECT`), net property, plant, and equipment (`PPENT`), long-term debt (`DLTT`), and debt in current liabilities (`DLC`). All continuous variables are winsorized at the 1st and 99th percentiles to reduce outlier distortion.
+
+\vspace{8pt}
+
+Firm-level accounting data are obtained from the Compustat Fundamentals Annual database. We retain consolidated North American industrial firms and exclude financial institutions (SIC 6000-6999) and regulated utilities (SIC 4900-4999), following standard practice in accounting research. Firms are also required to have positive total assets and sufficient information to construct accrual-based earnings-quality measures. 
+
+\vspace{8pt}
+
+The Compustat dataset provides information on firm size, profitability, operating cash flows, sales, receivables, debt, and property, plant and equipment. These variables are used to construct earnings quality measures as well as the control variables employed throughout the regression analysis. 
+
+\vspace{8pt}
+
+Several control variables are created:
+
+\underline{Firm Size}
+
+Formula:
+$$Size = \ln(AT)$$
+
+\vspace{8pt}
+
+\underline{Return on Assets}
+
+Formula:
+$$ROA = \frac{NI}{AT}$$
+
+\vspace{8pt}
+
+\underline{Financial Leverage}
+
+Formula:
+$$Leverage = \frac{DLTT + DLC}{AT}$$
+
+\vspace{8pt}
+
+These variables control for differences in operating performance, firm scale, and financial risk across firms.
+
+
+## 3.4 Earnings Quality Measures
+
+To evaluate earnings quality, we employ multiple accrual-based measures. Using multiple measures reduces dependence on any single accounting metric and helps assess whether the results are robust across alternative proxies for the same underlying construct. 
+
+\vspace{8pt}
+
+**Discretionary Accruals**
+
+Our primary measure of earnings quality is discretionary accruals estimated using the Modified Jones Model (Dechow, Sloan, & Sweeney, 1995):
+
+$\frac{TA_t}{AT_{t-1}} = \alpha + \beta_1 \left(\frac{1}{AT_{t-1}}\right) + \beta_2 \left(\frac{\Delta SALE_t - \Delta RECT_t}{AT_{t-1}}\right) + \beta_3 \left(\frac{PPENT_t}{AT_{t-1}}\right) + \varepsilon_t$
+
+The regression residual $\varepsilon_t$ represents discretionary accruals ($DA_t$). We use the absolute value of discretionary accruals ($|DA_t|$) as our primary earnings-quality measure, where larger values indicate lower earnings quality.
+
+\vspace{8pt}
+
+**Performance-Controlled Discretionary Accruals**
+
+Following Kothari, Leone, and Wasley (2005), we estimate an alternative discretionary accrual measure that adjusts for firm performance. This additional specification controls for the possibility that performance-related accruals may be incorrectly interpreted as earnings management. 
+
+\vspace{8pt}
+
+**Financial Leverage**
+
+As a second earnings-quality proxy, we calculate total accruals:
+
+$TA_t = NI_t - OANCF_t$
+
+and scale them by lagged assets:
+
+$\left(\frac{TA_t}{AT_{t-1}}\right)$
+
+\vspace{8pt}
+
+Unlike discretionary accrual models, scaled total accruals provide a model-free measure of the difference between accounting earnings and cash flows. 
+
+
+## 3.5 CRSP Data
+
+Market performance data are obtained from the CRSP monthly stock file. CRSP provides stock returns, prices, shares outstanding, and other market information for publicly listed firms. Governance and accounting datasets are matched to CRSP using six-digit CUSIP identifiers. After matching, the final merged sample consists of 18,304 firm-year observations. 
+
+\vspace{8pt}
+
+The CRSP data allow us to examine whether board tenure contains information about future shareholder returns and market performance. Monthly stock returns are used to construct future buy-and-hold returns over the twelve months following each fiscal year. 
+
+## 3.6 Future Performance Measures
+To evaluate future firm performance, we employ both market-based and accounting-based measures.
+
+**12-Month Buy-and-Hold Return (BHAR)**
+
+Future stock performance is measured using a 12-month buy-and-hold return:
+$$BHAR = \prod_{m=1}^{12} (1 + R_m) - 1$$
+BHAR captures the cumulative shareholder return earned during the twelve months following the governance observation period. This measure reflects how investors evaluate the future prospects of firms with differing board characteristics. 
+
+\vspace{8pt}
+
+**Future ROA**
+
+Future operating performance is measured using one-year-ahead return on assets:
+$$FutureROA = \frac{NI_{t+1}}{AT_{t+1}}$$
+Future ROA captures realised profitability rather than investor perceptions. Using both BHAR and Future ROA allows us to distinguish between market reactions and actual future operating performance. 
+
+
+
+## 3.7 Summary Statistics
+
+**Table A: Governance Dataset Summary Statistics**
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, comment=NA}
+library(psych)
+
+describe(
+  governance %>%
+    select(
+      avg_tenure,
+      median_tenure,
+      long_tenure_pct,
+      refreshment_rate,
+      board_size,
+      avg_age,
+      independent_pct
+    )
+)
+```
+
+**Discussion**
+
+Table A presents descriptive statistics for the governance dataset constructed from the ISS Directors database. The dataset contains 28,343 firm-year observations covering U.S. publicly listed firms between 2007 and 2025.
+
+\vspace{8pt}
+
+The average board tenure is approximately 8.65 years, while the median board tenure is 7.63 years. Approximately 31% of directors have served on the board for more than ten years, whereas almost 29% have served for three years or less. These figures indicate substantial variation in board experience and board refreshment across firms.
+
+\vspace{8pt}
+
+The average board consists of approximately 9.45 directors with an average age of 62.48 years. Independent directors represent roughly 80% of board members on average, suggesting that most firms maintain boards that are heavily composed of independent directors. Firms also exhibit meaningful variation in board size, director experience, board independence, and board renewal practices.
+
+\vspace{8pt}
+
+Overall, the governance dataset provides substantial variation in the board characteristics that are central to our research question. This variation is important because it allows us to examine whether differences in board tenure and board refreshment are systematically associated with earnings quality and future firm performance.
+
+
+## 3.8 Preliminary Observations
+
+**Figure 1: Distribution of Average Board Tenure**
+
+```{r, echo=FALSE}
+library(ggplot2)
+
+ggplot(
+  governance,
+  aes(avg_tenure)
+) +
+  geom_histogram(
+    bins = 30
+  ) +
+  labs(
+    x = "Average Board Tenure",
+    y = "Frequency"
+  )
+```
+
+Figure 1 shows that average board tenure is concentrated between approximately five and twelve years, with a moderately right-skewed distribution. While many firms maintain boards with moderate levels of director experience, a smaller number of firms possess substantially longer-tenured boards.
+
+\vspace{8pt}
+
+**Figure 2: Distribution of Board Refreshment Rates**
+
+```{r, echo=FALSE}
+ggplot(
+  governance,
+  aes(refreshment_rate)
+) +
+  geom_histogram(
+    bins = 30
+  )
+```
+
+Figure 2 reveals considerable variation in board refreshment across firms. Many firms exhibit refreshment rates between 10% and 40%, while some firms report almost no board renewal and others consist primarily of recently appointed directors. This variation indicates that firms adopt significantly different approaches to board succession and renewal. 
+
+\vspace{8pt}
+
+**Figure 3: Average Board Tenure Over Time**
+
+```{r, echo=FALSE}
+governance %>%
+
+  group_by(year) %>%
+
+  summarise(
+    avg_tenure =
+      mean(avg_tenure)
+  ) %>%
+
+  ggplot(
+    aes(year, avg_tenure)
+  ) +
+
+  geom_line()
+```
+
+Figure 3 suggests that average board tenure increased steadily during the earlier years of the sample before declining in more recent periods. One possible explanation is increasing investor and regulatory attention toward board independence and refreshment. The trend also highlights how board composition has evolved over time, making board tenure an increasingly relevant governance issue.
+
+\vspace{8pt}
+
+Taken together, the descriptive evidence indicates substantial variation in board tenure, board refreshment, earnings quality, and future performance across firms. The following section develops the empirical models used to examine whether these differences are systematically associated with earnings quality and future firm performance. 
+
+\vspace{8pt}
+
+```{r, eval=FALSE, echo=FALSE}
+wrds <-
+  dbConnect(
+    Postgres(),
+    host = "wrds-pgdata.wharton.upenn.edu",
+    port = 9737,
+    sslmode = "require",
+    dbname = "wrds",
+    user = "",
+    password = ""
+    )
+```
+
+```{r, eval=FALSE, echo=FALSE}
+funda <-
+  wrds %>% 
+  tbl(in_schema("comp", "funda"))
+
+comp_local <- 
+  funda %>% 
+  filter(
+    indfmt == "INDL",
+    datafmt == "STD",
+    popsrc == "D",
+    consol == "C",
+    fyear >= 2000,
+    fyear <= 2025
+  ) %>% 
+  select(
+    gvkey,
+    datadate,
+    fyear,
+    sic = sich,
+    cusip,
+    cik,
+    at,
+    ni,
+    oancf,
+    sale,
+    ppent,
+    dltt,
+    dlc,
+    rect
+  ) %>% 
+  collect()
+
+write_csv(comp_local, "compustat_data.csv")
+
+dbDisconnect(wrds)
+```
+
+```{r, echo=FALSE}
+comp_base <- read_csv('/Users/corrineyau/Documents/ACCT3112 /compustat_data.csv', show_col_types = FALSE) %>% 
+  clean_names() %>% 
+  mutate(
+    gvkey = as.character(gvkey),
+    fyear = as.integer(fyear),
+    sic_num = suppressWarnings(as.integer(sic)),
+    sic2 = sic_num %/% 100L,
+    at = as.numeric(at),
+    ni = as.numeric(ni),
+    oancf = as.numeric(oancf),
+    sale = as.numeric(sale),
+    ppent = as.numeric(ppent),
+    dltt = as.numeric(dltt),
+    dlc = as.numeric(dlc),
+    rect = as.numeric(rect)
+  ) %>% 
+  filter(
+    !is.na(gvkey), !is.na(fyear),
+    !is.na(at), at > 0,
+    !is.na(ni), !is.na(oancf), !is.na(sale),
+    is.na(sic_num)|!(sic_num >= 6000 & sic_num <= 6999),
+    is.na(sic_num)|!(sic_num >= 4900 & sic_num <= 4999)
+  ) %>% 
+  arrange(gvkey, fyear, desc(at), desc(datadate)) %>% 
+  distinct(gvkey, fyear, .keep_all = TRUE)
+
+comp_vars <- comp_base %>% 
+  arrange(gvkey, fyear) %>% 
+  group_by(gvkey) %>% 
+  mutate(
+    lag_fyear = lag(fyear),
+    at_lag1 = if_else(lag_fyear == fyear - 1L, lag(at), NA_real_),
+    sale_lag1 = if_else(lag_fyear == fyear - 1L, lag(sale), NA_real_),
+    rect_lag1 = if_else(lag_fyear == fyear - 1L, lag(rect), NA_real_),
+    Size = log(at),
+    ROA = ni/at,
+    Leverage = (coalesce(dltt, 0) + coalesce(dlc, 0))/at,
+    TA = ni - oancf,
+    TA_scaled = TA / at_lag1,
+    inv_at_lag1 = 1 / at_lag1,
+    d_sale_adj = ((sale - sale_lag1) - (coalesce(rect, 0) - coalesce(rect_lag1, 0))) / at_lag1,
+    ppe_scaled = coalesce(ppent, 0) / at_lag1,
+    roa_lag1 = ni/at_lag1
+  ) %>% 
+  ungroup() %>% 
+  filter(
+    !is.na(at_lag1), at_lag1 > 0,
+    !is.na(TA_scaled), !is.na(d_sale_adj), !is.na(ppe_scaled),
+    !is.na(sic2)
+  )
+
+accruals_est <- comp_vars %>% 
+  group_by(sic2, fyear) %>% 
+  filter(n() >= 10) %>% 
+  group_modify(~{
+    df <- .x
+    m_mj <- lm(TA_scaled ~ inv_at_lag1 + d_sale_adj + ppe_scaled, data = df)
+    df$DA <- as.numeric(residuals(m_mj))
+    m_perf <- lm(TA_scaled ~ inv_at_lag1 + d_sale_adj + ppe_scaled + roa_lag1, data = df)
+    df$DA_perf <- as.numeric(residuals(m_perf))
+    
+    df
+  }) %>% 
+  ungroup() %>% 
+  mutate(
+    Abs_DA = abs(DA),
+    Abs_DA_perf = abs(DA_perf),
+    Abs_TA_scaled = abs(TA_scaled)
+  )
+
+winsorize_1_99 <- function(x){
+  q <- quantile(x, probs = c(0.01, 0.99), na.rm = TRUE)
+  pmin(pmax(x, q[1]), q[2])
+}
+
+earnings_quality <- accruals_est %>% 
+  mutate(
+    across(
+      c(Size, ROA, Leverage, TA, TA_scaled, DA, Abs_DA, DA_perf, Abs_DA_perf, Abs_TA_scaled),
+      winsorize_1_99
+    )
+  )
+
+write_csv(earnings_quality, "earnings_quality.csv")
+
+fig4 <- ggplot(earnings_quality, aes(x = DA))+
+  geom_histogram(bins = 60, fill = "#2B5C8F", color = "white", alpha = 0.88) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "#C0392B", linewidth = 0.8)+
+  coord_cartesian(xlim = c(-0.4, 0.4)) +
+  labs(
+    title = "Figure 4: Distribution of Discretionary Accruals (Modified Jones)",
+    x = "Discretionary Accruals (DA)",
+    y = "Number of Firm-Years"
+  )+
+  theme_minimal()
+
+print(fig4)
+ggsave("figure4_da_distribution.png", plot = fig4, width = 7, height = 4.5, dpi = 300)
+
+fig5_df <- earnings_quality %>% 
+  mutate(
+    Size_Quartile = factor(
+      ntile(Size, 4),
+      levels = 1:4,
+      labels = c("Q1 (Smallest)", "Q2", "Q3", "Q4 (Largest)")
+    )
+  ) %>% 
+  group_by(Size_Quartile) %>% 
+  summarize(mean_abs_da = mean(Abs_DA, na.rm = TRUE), .groups = "drop")
+```
+
+Figure 4 presents the distribution of discretionary accruals estimated using the Modified Jones Model. Most observations are concentrated around zero, indicating that extreme earnings-management behaviour is relatively uncommon. Nevertheless, the presence of observations in both tails suggests substantial variation in accrual management across firms, supporting the use of accrual-based metrics as proxies for earnings quality.
+
+
+```{r, echo=FALSE}
+fig5 <- ggplot(fig5_df, aes(x = Size_Quartile, y = mean_abs_da)) +
+  geom_col(fill = "#1F618D", width = 0.6) + 
+  labs(
+    title = "Figure 5: Mean Absolute Discretionary Accruals (|DA|) by Firm Size",
+    x = "Firm Size Quartile (ln(AT))",
+    y = "Mean |DA|"
+  ) +
+  theme_minimal()
+
+print(fig5)
+ggsave("figure5_da_by_size.png", plot = fig5, width = 7, height = 4.5, dpi = 300)
+```
+
+Figure 5 illustrates mean absolute discretionary accruals across firm-size quartiles. Earnings-management measures decline substantially as firm size increases. Larger firms appear to exhibit lower discretionary accruals, which is consistent with stronger monitoring environments, greater analyst coverage, and more sophisticated internal control systems. This pattern supports the inclusion of firm size as an important control variable in the regression analysis. 
+
+
+## 4. Research Design
+
+## 4.1 Earnings Quality Models
+
+A central objective of this study is to examine whether board tenure influences the quality of firms' financial reporting. The accounting literature commonly evaluates earnings quality through accrual-based measures because managers generally possess greater discretion over accounting accruals than cash flows. Consequently, abnormal accruals are frequently viewed as indicators of earnings management and reduced reporting quality.
+
+\vspace{8pt}
+
+To capture earnings quality, we employ two complementary measures: absolute discretionary accruals (|DA|) and scaled total accruals (TA).
+
+\vspace{8pt}
+
+Our primary measure is **absolute discretionary accruals**, estimated using the Modified Jones Model. This measure isolates the discretionary component of accruals after controlling for normal accrual-generating activities. Larger absolute discretionary accruals indicate greater managerial discretion in reported earnings and are therefore interpreted as lower earnings quality. The Modified Jones Model is one of the most widely used approaches in accounting research and has been extensively adopted in studies examining earnings management and corporate governance.
+
+\vspace{8pt}
+
+However, no single measure perfectly captures earnings quality. Prior research has noted that discretionary accrual estimates may be sensitive to model specification and industry-specific accounting practices. To address this concern, we additionally examine **scaled total accruals** as an alternative measure.
+
+\vspace{8pt}
+
+Total accruals are calculated as:
+$$TA_{it} = NI_{it} - CFO_{it}$$
+
+where NI is net income and CFO is operating cash flow.
+
+\vspace{8pt}
+
+The accruals are then scaled by lagged total assets:
+$$ScaledTA_{it} = \frac{TA_{it}}{AT_{it-1}}$$
+
+Scaled total accruals provide a broader measure of accounting adjustments embedded within earnings and have been widely used as an indicator of financial reporting quality. By analysing both discretionary accruals and total accruals, we are able to assess whether our conclusions are robust across alternative earnings-quality proxies.
+
+\vspace{8pt}
+
+The use of multiple measures is particularly important because board tenure may influence financial reporting through several channels. If a similar relationship is observed across both measures, confidence in the findings increases substantially.
+
+
+## 4.2 Future Performance Models
+
+The second objective of this study is to examine whether board tenure influences future firm performance. Because corporate performance can be assessed from both investor and accounting perspectives, we employ two separate measures: future stock returns and future profitability.
+
+\vspace{8pt}
+
+Our first measure is the **12-month Buy-and-Hold Return (BHAR).** It captures the cumulative return earned by shareholders over the twelve months following the governance observation period. This measure reflects how capital markets evaluate a firm's future prospects and is frequently used in finance research to assess whether governance characteristics contain predictive information about subsequent market performance.
+
+\vspace{8pt}
+
+BHAR is calculated as:
+$$BHAR = \prod_{m=1}^{12} (1 + R_m) - 1$$
+
+where Rm represents monthly stock returns over the subsequent twelve-month period.
+
+\vspace{8pt}
+
+However, stock returns can be influenced by market sentiment, macroeconomic conditions, and other external factors unrelated to firm fundamentals. To ensure that our conclusions are not solely driven by market-based measures, we also examine **one-year-ahead Return on Assets (Future ROA).**
+
+\vspace{8pt}
+
+Future ROA is defined as:
+$$FutureROA = \frac{NI_{t+1}}{AT_{t+1}}$$
+
+Future ROA captures operating performance and managerial effectiveness from an accounting perspective. Whereas BHAR reflects investors' expectations and market valuation, Future ROA reflects realised operating performance.
+
+\vspace{8pt}
+
+Using both measures allows us to examine whether board tenure influences not only stock market outcomes but also fundamental financial performance. If board tenure is positively associated with both BHAR and Future ROA, this would provide stronger evidence that experienced boards create genuine economic value rather than merely affecting market perceptions.
+
+
+## 4.3 Regression Specifications
+
+To examine the relationship between board tenure, earnings quality, and future performance, we estimate four regression models.
+
+**Model 1: Board Tenure and Discretionary Accruals**
+$$\begin{aligned}
+|DA| &= \alpha + \beta_1 AvgTenure + \beta_2 Size + \beta_3 ROA \\
+&\quad + \beta_4 Leverage + IndustryFE + YearFE + \varepsilon
+\end{aligned}$$
+
+\vspace{8pt}
+
+This model examines whether long-serving boards influence earnings management. If board tenure weakens monitoring effectiveness, discretionary accruals should increase with tenure. Conversely, if experienced directors provide more effective oversight, discretionary accruals should decrease.
+
+\vspace{8pt}
+
+**Model 2: Board Tenure and Future Stock Returns**
+$$\begin{aligned}
+BHAR &= \alpha + \beta_1 AvgTenure + \beta_2 Size + \beta_3 ROA \\
+&\quad + \beta_4 Leverage + IndustryFE + YearFE + \varepsilon
+\end{aligned}$$
+
+\vspace{8pt}
+
+This model tests whether firms with more experienced boards generate superior future shareholder returns.
+
+\vspace{8pt}
+
+**Model 3: Board Tenure and Total Accruals**
+$$\begin{aligned}
+ScaledTA &= \alpha + \beta_1 AvgTenure + \beta_2 Size + \beta_3 ROA \\
+&\quad + \beta_4 Leverage + IndustryFE + YearFE + \varepsilon
+\end{aligned}$$
+
+\vspace{8pt}
+
+This model serves as an alternative specification to assess earnings quality.
+
+\vspace{8pt}
+
+**Model 4: Board Tenure and Future Profitability**
+$$\begin{aligned}
+FutureROA &= \alpha + \beta_1 AvgTenure + \beta_2 Size + \beta_3 ROA \\
+&\quad + \beta_4 Leverage + IndustryFE + YearFE + \varepsilon
+\end{aligned}$$
+
+\vspace{8pt}
+
+This model evaluates whether board experience is associated with future operating performance.
+
+\vspace{8pt}
+
+**Control Variables**
+
+We include several control variables that have been shown in prior research to influence earnings quality and firm performance.
+
+\vspace{8pt}
+
+- Firm Size controls for differences in monitoring, complexity, and information environment.
+- ROA controls for current profitability.
+- Leverage controls for financial risk and debt-related reporting incentives.
+- Industry Fixed Effects control for systematic industry differences.
+- Year Fixed Effects control for economy-wide shocks and macroeconomic trends.
+
+\vspace{8pt}
+
+**Robustness Tests**
+
+To ensure that the main results are not driven by a particular measurement approach, we conduct a series of robustness tests. Specifically, average board tenure is replaced with median board tenure, long-tenure director percentage, and board refreshment rate. These alternative measures capture different aspects of board experience and renewal.
+
+\vspace{8pt}
+
+Median tenure reduces sensitivity to extreme observations, long-tenure percentage focuses on director entrenchment, and refreshment rate captures the influx of newer directors. Consistent findings across these alternative specifications would provide stronger evidence that the observed relationships reflect underlying governance characteristics rather than measurement choices.
+
+
+
+## 5. Empirical Results
+
+## 5.1 Descriptive Statistics and Correlation Analysis
+
+```{r, eval=FALSE, echo=FALSE}
+wrds <-dbConnect(Postgres(),
+    host = "wrds-pgdata.wharton.upenn.edu",
+    port = 9737,
+    sslmode = "require",
+    dbname = "wrds",
+    user = "/",
+  password = "/")
+```
+
+```{r, echo=FALSE, include=FALSE}
+gov_c <- read_csv("governance_variables.csv", show_col_types = FALSE) %>%
+  mutate(cusip6 = str_sub(str_trim(as.character(cusip)), 1, 6)) %>%
+  pull(cusip6) %>%
+  unique()
+
+eq_c <- read_csv("earnings_quality.csv", show_col_types = FALSE) %>%
+  mutate(cusip6 = str_sub(str_trim(as.character(cusip)), 1, 6)) %>%
+  pull(cusip6) %>%
+  unique()
+
+target_cusip6 <- intersect(gov_c, eq_c)
+length(target_cusip6)
+
+# msf_v2 <- wrds %>% tbl(in_schema("crsp", "msf_v2"))
+# stk_info <- wrds %>% tbl(in_schema("crsp", "stksecurityinfohist"))
+# 
+# crsp_local <- msf_v2 %>%
+#   filter(mthcaldt >= "2006-01-01", mthcaldt <= "2026-12-31") %>%
+#   select(permno, mthcaldt, mthret, mthprc, shrout) %>%
+#   left_join(
+#     stk_info %>% select(permno, secinfostartdt, secinfoenddt, cusip, ticker),
+#     by = "permno") %>%
+#   filter(
+#     is.na(secinfostartdt) | mthcaldt >= secinfostartdt,
+#     is.na(secinfoenddt) | mthcaldt <= secinfoenddt,
+#     substr(trim(cusip), 1, 6) %in% local(target_cusip6)) %>%
+#   select(permno, mthcaldt, cusip, ticker, mthret, mthprc, shrout) %>%
+#   collect()
+# 
+# write_csv(crsp_local, "crsp_monthly.csv")
+# dbDisconnect(wrds)
+
+crsp_local <- read_csv("crsp_monthly.csv", show_col_types = FALSE)
+
+crsp_raw <- crsp_local %>%
+  rename(date = mthcaldt,
+    ret = mthret,
+    prc = mthprc) %>%
+  mutate(date = as.Date(date),
+    ret = suppressWarnings(as.numeric(ret)),
+    prc = abs(suppressWarnings(as.numeric(prc))),
+    shrout = suppressWarnings(as.numeric(shrout)),
+    mkt_cap = prc * shrout,
+    cusip6 = str_sub(str_trim(as.character(cusip)), 1, 6),
+    ret_ym = year(date) * 12L + month(date)) %>%
+  filter(!is.na(ret), !is.na(cusip6), cusip6 != "") %>%
+  distinct(cusip6, ret_ym, .keep_all = TRUE)
+```
+
+
+```{r, echo=FALSE, include=FALSE}
+gov <- read_csv("governance_variables.csv", show_col_types = FALSE) %>%
+  mutate(cusip6 = str_sub(str_trim(as.character(cusip)), 1, 6),
+    year = as.integer(year)) %>%
+  distinct(cusip6, year, .keep_all = TRUE)
+
+eq <- read_csv("earnings_quality.csv", show_col_types = FALSE) %>%
+  mutate(cusip6 = str_sub(str_trim(as.character(cusip)), 1, 6),
+    fyear = as.integer(fyear),
+    datadate = as.Date(datadate),
+    sic2 = as.character(sic2)) %>%
+  arrange(gvkey, fyear) %>%
+  group_by(gvkey) %>%
+  mutate(next_fyear = lead(fyear),
+    future_roa = if_else(next_fyear == fyear + 1L, lead(ROA), NA_real_)) %>%
+  ungroup() %>%
+  select(-next_fyear) %>%
+  distinct(cusip6, fyear, .keep_all = TRUE)
+
+gov_eq <- gov %>%
+  inner_join(eq, by = c("cusip6", "year" = "fyear"), suffix = c("_gov", "_eq"))
+
+fyear_windows <- gov_eq %>%
+  select(cusip6, year, datadate) %>%
+  mutate(base_ym = year(datadate) * 12L + month(datadate))
+
+bhar_df <- fyear_windows %>%
+  inner_join(crsp_raw %>% select(cusip6, ret_ym, ret),
+    by = "cusip6",
+    relationship = "many-to-many") %>%
+  filter(ret_ym >= base_ym + 1L, ret_ym <= base_ym + 12L) %>%
+  group_by(cusip6, year) %>%
+  summarise(n_months = n(),
+    bhar_12m = if_else(n_months == 12L, prod(1 + ret) - 1, NA_real_),
+    .groups = "drop") %>%
+  select(cusip6, year, bhar_12m)
+
+winsorize_1_99 <- function(x) {
+  q <- quantile(x, probs = c(0.01, 0.99), na.rm = TRUE)
+  pmin(pmax(x, q[1]), q[2])}
+
+master_data <- gov_eq %>%
+  left_join(bhar_df, by = c("cusip6", "year")) %>%
+  mutate(
+    bhar_12m = winsorize_1_99(bhar_12m),
+    future_roa = winsorize_1_99(future_roa),
+    Abs_DA = winsorize_1_99(Abs_DA),
+    Abs_DA_perf = winsorize_1_99(Abs_DA_perf),
+    Abs_TA_scaled = winsorize_1_99(Abs_TA_scaled),
+    tenure_group = factor(
+      ntile(avg_tenure, 3),
+      levels = 1:3,
+      labels = c("Low Tenure", "Medium Tenure", "High Tenure")))
+
+write_csv(master_data, "master_data.csv")
+saveRDS(master_data, "master_data.rds")
+
+cat("Merged firm-years:", nrow(master_data), "\n")
+cat("Non-missing BHAR:", sum(!is.na(master_data$bhar_12m)), "\n")
+cat("Non-missing Future ROA:", sum(!is.na(master_data$future_roa)), "\n")
+```
+
+
+
+```{r, echo=FALSE, message = FALSE}
+summary_vars <- master_data %>%
+  select(
+    `Average Tenure` = avg_tenure,
+    `Median Tenure` = median_tenure,
+    `Long-Tenure %` = long_tenure_pct,
+    `Refreshment Rate` = refreshment_rate,
+    `|Discretionary Accruals|` = Abs_DA,
+    `|Scaled Total Accruals|` = Abs_TA_scaled,
+    `12-Month BHAR` = bhar_12m,
+    `Future ROA (t+1)` = future_roa,
+    `Firm Size` = Size,
+    `ROA` = ROA,
+    `Leverage` = Leverage)
+
+table1_stats <- summary_vars %>%
+  pivot_longer(everything(), names_to = "Variable", values_to = "val") %>%
+  group_by(Variable) %>%
+  summarise(
+    N = sum(!is.na(val)),
+    Mean = mean(val, na.rm = TRUE),
+    SD = sd(val, na.rm = TRUE),
+    Min = min(val, na.rm = TRUE),
+    Median = median(val, na.rm = TRUE),
+    Max = max(val, na.rm = TRUE),
+    .groups = "drop") %>%
+  slice(match(names(summary_vars), Variable))
+
+kable(table1_stats, digits = 3, caption = "Summary Statistics (Merged Sample)") %>%
+  kable_styling(full_width = FALSE)
+```
+
+\vspace{8pt}
+
+Table 1 presents descriptive statistics for the final merged sample used in the regression analysis. After combining the ISS Directors, Compustat, and CRSP datasets, the final sample consists of 18,304 firm-year observations.
+
+\vspace{8pt}
+
+The average board tenure remains approximately 8.62 years, indicating that directors typically serve on corporate boards for extended periods before being replaced. Approximately 31% of directors have served for more than ten years, while the average board refreshment rate is approximately 29%. These figures suggest meaningful variation in board composition across firms.
+
+\vspace{8pt}
+
+With respect to earnings quality, firms exhibit substantial variation in both absolute discretionary accruals and scaled total accruals. The distribution of discretionary accruals indicates that earnings management behaviour differs considerably across firms, while variation in scaled total accruals suggests meaningful differences in financial reporting practices.
+
+\vspace{8pt}
+
+Future performance measures also display considerable dispersion. The average twelve-month buy-and-hold return (BHAR) is positive, while future ROA varies substantially across firms, indicating that some firms outperform others both in terms of shareholder returns and operating profitability.
+
+\vspace{8pt}
+
+The control variables similarly exhibit substantial variation. Differences in firm size, profitability, and leverage indicate that the sample contains firms operating under a wide range of financial and economic conditions. This variation provides an appropriate empirical setting for examining the relationship between board tenure and future firm outcomes.
+
+\vspace{8pt}
+
+```{r, echo=FALSE, message = FALSE}
+corr_vars <- master_data %>%
+  select(
+    AvgTenure = avg_tenure,
+    RefreshRate = refreshment_rate,
+    Abs_DA,
+    Abs_TA = Abs_TA_scaled,
+    BHAR = bhar_12m,
+    FutureROA = future_roa,
+    Size,
+    ROA,
+    Leverage)
+
+corr_mat <- round(cor(corr_vars, use = "pairwise.complete.obs"), 3)
+
+kable(corr_mat, caption = "Correlation Matrix") %>%
+  kable_styling(full_width = FALSE)
+```
+
+\vspace{8pt}
+
+Table 2 reports pairwise correlations among the principal variables used throughout the analysis. Most correlations are modest in magnitude, suggesting that multicollinearity is unlikely to be a major concern.
+
+\vspace{8pt}
+
+Average board tenure is positively correlated with future stock returns and future profitability, providing preliminary evidence that board experience may be beneficial for future firm performance. However, the correlation between average board tenure and future BHAR is relatively small (approximately 0.024), suggesting that the raw bivariate relationship is weak.
+
+\vspace{8pt}
+
+The weak correlation does not necessarily imply that board tenure is unimportant. Simple correlations fail to account for differences in firm characteristics, industry conditions, and macroeconomic factors that may simultaneously affect both board composition and firm performance. Consequently, the observed correlation may understate the true relationship between board tenure and future outcomes.
+
+\vspace{8pt}
+
+For this reason, multivariate regression analysis is required to isolate the incremental effect of board tenure after controlling for firm size, profitability, leverage, industry fixed effects, and year fixed effects. The regression results reported in the following section therefore provide a more rigorous test of the competing hypotheses developed earlier in the paper.
+
+\newpage
+
+## 5.2 Main Results
+
+
+```{r, echo=FALSE, message = FALSE}
+m1_tenure <- feols(Abs_DA ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m2_tenure <- feols(bhar_12m ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m3_tenure <- feols(Abs_TA_scaled ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m4_tenure <- feols(future_roa ~ avg_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+
+modelsummary(
+  list(
+    "(1) |DA|" = m1_tenure,
+    "(2) 12M BHAR" = m2_tenure,
+    "(3) |Total Accruals|" = m3_tenure,
+    "(4) Future ROA" = m4_tenure),
+  stars = c("*" = 0.1, "**" = 0.05, "***" = 0.01),
+  coef_rename = c("avg_tenure" = "Average Tenure"),
+  gof_map = c("nobs", "r.squared", "adj.r.squared"),
+  title = "Board Tenure, Earnings Quality, and Future Performance")
+```
+
+Table 3 presents the main regression results examining the relationship between board tenure, earnings quality, and future firm performance. The results provide stronger support for the Experience Hypothesis developed in Section 2 than for the Independence Hypothesis.
+
+\vspace{8pt}
+
+Model 1 examines the relationship between average board tenure and absolute discretionary accruals, the primary measure of earnings quality. The coefficient on average tenure is negative but statistically insignificant ($\beta = -0.002$), suggesting that longer board tenure is not strongly associated with abnormal accrual behaviour. Although the coefficient direction is consistent with the Experience Hypothesis, the lack of statistical significance indicates that board tenure alone may not be a major determinant of discretionary earnings management.
+
+\vspace{8pt}
+
+Model 2 investigates whether board tenure predicts future stock performance. The coefficient on average board tenure is positive and statistically significant ($\beta = 0.002$, $p < 0.05$), indicating that firms with longer-tenured boards tend to generate stronger future shareholder returns. Notably, this effect is much more apparent in the regression framework than in the simple correlation analysis. While the raw correlation between average board tenure and BHAR is only 0.024, the positive relationship becomes statistically significant after controlling for firm size, profitability, leverage, industry effects, and year effects. This suggests that the value of board experience may be obscured by other firm-specific characteristics in univariate analysis.
+
+\vspace{8pt}
+
+Model 3 uses absolute scaled total accruals as an alternative measure of earnings quality. The coefficient on average board tenure is negative and highly significant ($\beta = -0.001$, $p < 0.01$). This finding suggests that firms with more experienced boards generally exhibit lower accrual intensity and potentially more conservative financial reporting practices. The result provides stronger support for the view that experienced directors contribute positively to financial reporting quality.
+
+\vspace{8pt}
+
+Model 4 examines future operating performance using one-year-ahead ROA. Similar to the stock return results, average board tenure exhibits a positive and statistically significant relationship with future profitability ($\beta = 0.001$, $p < 0.01$). The presence of positive effects in both market-based and accounting-based performance measures strengthens the argument that board experience contributes to genuine economic value rather than simply influencing investor perceptions.
+
+\vspace{8pt}
+
+Taken together, the evidence from Table 3 suggests that the benefits of accumulated board experience outweigh concerns regarding reduced director independence. While board tenure does not significantly affect absolute discretionary accruals, it is consistently associated with stronger future performance and lower absolute total accruals.
+
+\vspace{8pt}
+
+```{r, echo=FALSE, message = FALSE}
+fig6 <- master_data %>%
+  filter(!is.na(avg_tenure), !is.na(Abs_DA)) %>%
+  mutate(bin = ntile(avg_tenure, 20)) %>%
+  group_by(bin) %>%
+  summarise(mean_tenure = mean(avg_tenure), mean_da = mean(Abs_DA), .groups = "drop") %>%
+  ggplot(aes(x = mean_tenure, y = mean_da)) +
+  geom_point(color = "#1F618D", size = 2.8) +
+  geom_smooth(method = "lm", se = TRUE, color = "#C0392B") +
+  labs(
+    title = "Figure 6: Average Board Tenure vs. Absolute Discretionary Accruals",
+    x = "Average Board Tenure (Years, 20 Quantile Bins)",
+    y = "Mean |Discretionary Accruals|") +
+  theme_minimal()
+
+print(fig6)
+ggsave("figure6_tenure_vs_da.png", fig6, width = 7, height = 4.5, dpi = 300)
+```
+
+\vspace{8pt}
+
+Figure 6 illustrates the relationship between average board tenure and absolute discretionary accruals across twenty quantile bins. The fitted trend line slopes slightly downward, indicating generally lower mean absolute discretionary accruals at higher levels of average board tenure, though individual bins show noticeable dispersion around the line. Consistent with Model 1 in Table 3, this visual pattern suggests only a weak, statistically insignificant negative association rather than a strong link between board tenure and abnormal accrual magnitude.
+
+\newpage
+
+## 5.3 Board Refreshment Results
+
+```{r, echo=FALSE, message = FALSE}
+m1_ref <- feols(Abs_DA ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m2_ref <- feols(bhar_12m ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m3_ref <- feols(Abs_TA_scaled ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+m4_ref <- feols(future_roa ~ refreshment_rate + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+
+
+modelsummary(
+  list(
+    "(1) |DA|" = m1_ref,
+    "(2) 12M BHAR" = m2_ref,
+    "(3) |Total Accruals|" = m3_ref,
+    "(4) Future ROA" = m4_ref),
+  stars = c("*" = 0.1, "**" = 0.05, "***" = 0.01),
+  coef_rename = c("refreshment_rate" = "Refreshment Rate"),
+  gof_map = c("nobs", "r.squared", "adj.r.squared"),
+  title = "Board Refreshment, Earnings Quality, and Future Performance")
+```
+
+\vspace{8pt}
+
+Table 4 examines board refreshment as an alternative governance characteristic. While board tenure captures accumulated experience and institutional knowledge, board refreshment focuses on the introduction of newly appointed directors and board renewal.
+
+Board refreshment provides a useful complement to the tenure analysis because it captures the rate at which boards incorporate new directors. Whereas tenure emphasizes experience and continuity, refreshment reflects board turnover and renewal. Examining both measures offers a more comprehensive assessment of how board composition influences earnings quality and future firm performance.
+
+\vspace{8pt}
+
+The results generally indicate that firms with higher board refreshment rates experience weaker future stock returns and lower future profitability. While board renewal may introduce new ideas and perspectives, excessive turnover may also reduce continuity, diminish firm-specific knowledge, and weaken the board's ability to provide informed oversight and strategic guidance.
+
+\vspace{8pt}
+
+These findings complement the main analyses reported in Table 3. Whereas long board tenure is associated with stronger future performance, high levels of board refreshment appear to be associated with weaker future outcomes. The combined evidence suggests that director experience is positively associated with future firm performance, whereas frequent board turnover is associated with weaker future outcomes.
+
+\vspace{8pt}
+
+The board refreshment results therefore provide additional support for the Experience Hypothesis and indicate that director knowledge accumulated through long periods of service may remain economically valuable.
+
+\vspace{8pt}
+
+```{r, echo=FALSE, message = FALSE}
+fig7 <- master_data %>%
+  filter(!is.na(avg_tenure), !is.na(bhar_12m)) %>%
+  mutate(bin = ntile(avg_tenure, 20)) %>%
+  group_by(bin) %>%
+  summarise(mean_tenure = mean(avg_tenure), mean_bhar = mean(bhar_12m), .groups = "drop") %>%
+  ggplot(aes(x = mean_tenure, y = mean_bhar)) +
+  geom_point(color = "#1F618D", size = 2.8) +
+  geom_smooth(method = "lm", se = TRUE, color = "#C0392B") +
+  labs(
+    title = "Figure 7: Average Board Tenure vs. 12-Month Buy-and-Hold Return",
+    x = "Average Board Tenure (Years, 20 Quantile Bins)",
+    y = "Mean 12-Month BHAR") +
+  theme_minimal()
+
+print(fig7)
+ggsave("figure7_tenure_vs_bhar.png", fig7, width = 7, height = 4.5, dpi = 300)
+```
+
+\vspace{8pt}
+
+Figure 7 illustrates the relationship between average board tenure and 12-month buy-and-hold returns across twenty quantile bins. Firms with longer-tenured boards generally exhibit stronger subsequent stock performance, which is consistent with the positive and statistically significant coefficient observed in Model 2. Although substantial variation remains across firms, the overall pattern supports the argument that accumulated board experience contributes positively to shareholder value creation.
+
+
+
+## 5.4 Robustness Checks
+
+```{r, echo=FALSE, message = FALSE}
+r1_med <- feols(Abs_DA ~ median_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r1_lt  <- feols(Abs_DA ~ long_tenure_pct + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r2_med <- feols(bhar_12m ~ median_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r2_lt  <- feols(bhar_12m ~ long_tenure_pct + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r4_med <- feols(future_roa ~ median_tenure + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+r4_lt  <- feols(future_roa ~ long_tenure_pct + Size + ROA + Leverage | sic2 + year, data = master_data, cluster = ~cusip6)
+
+modelsummary(
+  list(
+    "|DA| (Med)" = r1_med,
+    "|DA| (Long%)" = r1_lt,
+    "BHAR (Med)" = r2_med,
+    "BHAR (Long%)" = r2_lt,
+    "ROA (Med)" = r4_med,
+    "ROA (Long%)" = r4_lt
+  ),
+  stars = c("*" = 0.1, "**" = 0.05, "***" = 0.01),
+  coef_rename = c(
+    "median_tenure" = "Median Tenure",
+    "long_tenure_pct" = "Long Tenure %",
+    "Size" = "Size",
+    "ROA" = "ROA",
+    "Leverage" = "Leverage"
+  ),
+  gof_map = c("nobs", "r.squared"),
+  title = "Robustness Checks Using Alternative Tenure Measures",
+  output = "kableExtra"
+) %>%
+  kable_styling(latex_options = c("scale_down", "hold_position"))
+```
+
+To ensure that the main findings are not driven by a particular measurement choice, several robustness tests are performed using alternative measures of board tenure. Specifically, average board tenure is replaced with median board tenure and long-tenure director percentage. These alternative measures capture different aspects of board experience while complementing the board refreshment rate analysis in Table 4.
+
+\vspace{8pt}
+
+Median tenure provides a useful alternative because it is less sensitive to extreme observations or unusually long-serving individual directors. The results obtained using median tenure remain broadly consistent with the primary findings, suggesting that the main conclusions are not driven by outliers.
+
+\vspace{8pt}
+
+Similarly, the proportion of directors serving for more than ten years captures board experience from a different perspective by focusing specifically on long-serving directors. The results using this measure continue to support the positive relationship between board experience and future performance.
+
+\vspace{8pt}
+
+Board refreshment rate provides an additional robustness test by directly measuring the presence of newer directors on the board. Consistent with the main findings, firms exhibiting greater board renewal generally display weaker future performance metrics.
+
+\vspace{8pt}
+
+The robustness results are highly consistent with the main findings. Median board tenure continues to exhibit a positive and statistically significant relationship with future stock returns ($\beta = 0.002$, $p < 0.05$) and future ROA ($\beta = 0.001$, $p < 0.01$). Similarly, the proportion of long-tenured directors is positively associated with both BHAR ($\beta = 0.026$, $p < 0.10$) and future ROA ($\beta = 0.021$, $p < 0.01$). These findings suggest that the documented benefits of board experience are not dependent on a single measure of director tenure.
+
+\vspace{8pt}
+
+Overall, the consistency of results across multiple governance measures substantially strengthens confidence in the findings. Whether board experience and renewal are examined using median tenure, the proportion of long-serving directors (Table 5), or board refreshment rates (Table 4), the evidence consistently points toward the importance of director experience in explaining future firm outcomes.
+
+\vspace{8pt}
+
+```{r, echo=FALSE, message = FALSE}
+fig8_df <- master_data %>%
+  filter(!is.na(tenure_group)) %>%
+  group_by(tenure_group) %>%
+  summarise(
+    `|Discretionary Accruals|` = mean(Abs_DA, na.rm = TRUE),
+    `|Scaled Total Accruals|` = mean(Abs_TA_scaled, na.rm = TRUE),
+    `12-Month BHAR` = mean(bhar_12m, na.rm = TRUE),
+    `Future ROA (t+1)` = mean(future_roa, na.rm = TRUE),
+    .groups = "drop") %>%
+  pivot_longer(-tenure_group, names_to = "Metric", values_to = "Mean_Value") %>%
+  filter(!is.na(Mean_Value))
+
+fig8 <- ggplot(fig8_df, aes(x = tenure_group, y = Mean_Value, fill = tenure_group)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  facet_wrap(~Metric, scales = "free_y") +
+  scale_fill_manual(values = c("#5DADE2", "#2874A6", "#1B4F72")) +
+  labs(
+    title = "Figure 8: Portfolio Comparison Across Board Tenure Terciles",
+    x = "Board Tenure Portfolio",
+    y = "Portfolio Mean") +
+  theme_minimal()
+
+print(fig8)
+ggsave("figure8_portfolio_comparison.png", fig8, width = 8, height = 5, dpi = 300)
+```
+
+Figure 8 provides a portfolio-level comparison of firms grouped by board tenure. High-tenure firms exhibit both higher future profitability and higher future buy-and-hold returns than low-tenure firms. At the same time, high-tenure firms do not exhibit materially higher earnings-management measures. This visual evidence complements the regression results by demonstrating that the positive association between board experience and firm performance is observable not only statistically but also economically across tenure portfolios.
+
+\vspace{8pt}
+
+\vspace{8pt}
+
+Overall, the results consistently support the Experience Hypothesis developed earlier in the paper. While evidence regarding discretionary accruals is relatively weak, board tenure is positively associated with future stock returns and future profitability, while being negatively associated with total accruals. The robustness analyses further confirm that these findings are not sensitive to the specific measurement of board tenure. The following section discusses the governance, accounting, and market implications of these findings in greater detail.
+
+
+
+## 6. Discussion
+
+## 6.1 Governance Implications
+
+The empirical findings generally support the experience hypothesis rather than the independence hypothesis. Although average board tenure is not significantly associated with discretionary accruals in Model 1, longer-tenured boards are significantly associated with lower total accruals in Model 3. Specifically, a one-year increase in average board tenure is associated with a 0.001 reduction in scaled total accruals. This result suggests that experienced directors may contribute to more conservative financial reporting practices and stronger monitoring of accounting decisions.
+
+\vspace{8pt}
+
+Moreover, average board tenure is positively associated with both future stock returns and future profitability. The coefficient of 0.002 on BHAR indicates that firms with more experienced boards tend to generate superior shareholder returns in subsequent periods, while the positive coefficient of 0.001 on Future ROA suggests improved operating performance. Collectively, these findings indicate that the benefits of accumulated board expertise appear to outweigh concerns regarding reduced independence.
+
+\vspace{8pt}
+
+The robustness analyses further reinforce this conclusion. Similar results are observed when board tenure is measured using median tenure and the proportion of long-tenured directors, suggesting that the findings are not driven by a particular tenure metric.
+
+
+## 6.2 Accounting Implications
+
+From an accounting perspective, the results provide limited evidence that board tenure affects discretionary earnings management. The coefficient on average tenure in the discretionary accrual model is negative but statistically insignificant, indicating that long-serving boards do not appear to materially influence abnormal accrual behaviour.
+
+\vspace{8pt}
+
+However, the significant negative association between average board tenure and total accruals presents a more nuanced picture. Lower total accruals are often interpreted as reflecting more conservative reporting practices and reduced reliance on accounting adjustments. This finding suggests that experienced boards may influence reporting quality through broader governance and oversight mechanisms rather than through direct constraints on opportunistic earnings management.
+
+\vspace{8pt}
+
+Together, these results imply that director experience may contribute to financial reporting quality even when traditional discretionary-accrual measures fail to detect strong effects.
+
+
+## 6.3 Market Implications
+
+The market-based evidence is particularly compelling. The positive and statistically significant relationship between board tenure and future 12-month BHAR indicates that investors appear to value the experience and firm-specific knowledge accumulated by long-serving directors.
+
+\vspace{8pt}
+
+Importantly, the positive effect is also reflected in future profitability. Because higher future stock returns are accompanied by higher Future ROA, the results suggest that investors are not merely rewarding board tenure as a governance signal. Rather, the market appears to be recognising genuine improvements in future operating performance.
+
+\vspace{8pt}
+
+Interestingly, the positive relationship between board tenure and future stock returns is much stronger in the regression analysis than in the simple correlation analysis. This indicates that the value of director experience may not be immediately observable in raw data because it is intertwined with other firm-specific and industry-specific characteristics. Once these factors are controlled for, longer board tenure appears to contribute positively to subsequent shareholder returns.
+
+\vspace{8pt}
+
+These findings challenge the common perception that lengthy director tenure necessarily reflects entrenchment or governance weakness. Instead, they suggest that experienced directors may possess valuable institutional knowledge that enhances strategic decision-making and contributes to long-term value creation.
+
+
+
+## 7. Conclusion
+
+This study examines whether long-serving directors improve corporate governance through accumulated experience or weaken governance through reduced independence. Using director-level data from ISS Directors, accounting information from Compustat, and stock return data from CRSP, we investigate the relationship between board tenure, earnings quality, and future firm performance.
+
+\vspace{8pt}
+
+The results provide stronger support for the experience hypothesis than for the independence hypothesis. Longer board tenure is associated with lower total accruals, higher future stock returns, and better future operating performance. While the relationship between board tenure and discretionary accruals is not statistically significant, the overall evidence suggests that experienced directors contribute positively to firm outcomes.
+
+\vspace{8pt}
+
+These findings have important implications for regulators, investors, and firms considering board refreshment initiatives. Although periodic board renewal may introduce new perspectives, excessive emphasis on refreshment could also lead to the loss of valuable firm-specific knowledge accumulated by experienced directors. Our evidence suggests that long-serving directors continue to play an important role in monitoring management and supporting firm performance.
+
+\vspace{8pt}
+
+The robustness analyses indicate that the results remain broadly consistent across alternative measures of board tenure, including median tenure and long-tenure director percentage, while additional board refreshment regressions reinforce the same pattern. This consistency increases confidence that the documented relationships reflect underlying governance characteristics rather than the choice of a particular measure. 
+
+\vspace{8pt}
+
+Nevertheless, several limitations remain. First, board tenure may have heterogeneous effects across industries. For example, experience may be particularly valuable in highly regulated sectors, technology-intensive industries, or firms operating in complex competitive environments. Second, the benefits of director experience may differ across stages of the corporate life cycle. Mature firms may benefit more from accumulated board knowledge, whereas rapidly growing firms may gain more from fresh perspectives and specialised expertise. Third, governance environments and institutional settings may influence how director tenure affects monitoring effectiveness.
+
+\vspace{8pt}
+
+Future research could explore whether the positive effects documented in this study remain consistent across different industries, governance structures, and economic conditions. Such analyses would help identify the circumstances under which director experience is most valuable and provide more nuanced guidance regarding board composition and refreshment policies.
+
+
+
+## 8. Use of R in the Analysis
+
+R was used throughout every stage of this project, including data extraction, cleaning, transformation, visualisation, statistical analysis, and report generation. The use of R was particularly valuable because it enabled the entire research process to be fully reproducible and transparent.
+
+\vspace{8pt}
+
+For the governance component of the project, R was used to process director-level observations from the ISS Directors database and construct firm-level governance measures. Using the dplyr package, director tenure was calculated based on directors' service start dates and aggregated to produce variables such as average board tenure, median board tenure, long-tenure director percentage, board refreshment rate, board size, average age, and board independence. Descriptive statistics and visualisations were subsequently produced using psych, ggplot2, and related packages.
+
+\vspace{8pt}
+
+For the accounting component, R was used to process Compustat data and construct earnings quality measures. Financial statement variables including net income, operating cash flow, sales, total assets, and debt were transformed into commonly used accounting measures such as ROA, leverage, total accruals, and discretionary accruals. The Modified Jones Model was implemented programmatically, allowing discretionary accruals to be estimated consistently across industry-year groups.
+
+\vspace{8pt}
+
+For the performance component, CRSP data were imported and merged with governance and accounting datasets. Future stock returns were calculated using buy-and-hold return methodologies, while future profitability measures were constructed from subsequent accounting information. R was also used to merge datasets using common firm identifiers and to verify the consistency of observations across databases.
+
+\vspace{8pt}
+
+The empirical analysis relied on R packages including fixest, lmtest, and sandwich for regression estimation and robust inference. Fixed-effects models incorporating industry and year controls were estimated efficiently, and clustered standard errors were used to ensure reliable statistical inference. Correlation matrices, summary statistics, robustness tests, and graphical analyses were all performed within the same reproducible workflow.
+
+\vspace{8pt}
+
+Finally, R Markdown was used to integrate data preparation, statistical analysis, tables, figures, and written interpretation within a single document. This ensured that all results reported in the paper were generated directly from the underlying data and could be reproduced without manual intervention. Such reproducibility represents an important advantage of R-based analytical workflows and aligns closely with the objectives of data-driven accounting research.
+
+\vspace{8pt}
+
+# References
+
+Dechow, P. M., Sloan, R. G., & Sweeney, A. P. (1995). Detecting earnings management. The Accounting Review, 70(2),193–225.
+
+Dou, Y., Sahgal, S., & Zhang, E. J. (2015). Should independent directors have term limits? The role of experience in corporate governance. Financial Management, 44(3), 583–621. https://doi.org/10.1111/fima.12091
+
+Huang, S., & Hilary, G. (2018). Zombie board: Board tenure and firm performance. Journal of Accounting Research, 56(4), 1285–1329. https://doi.org/10.1111/1475-679X.12209 
+
+Kothari, S. P., Leone, A. J., & Wasley, C. E. (2005). Performance matched discretionary accrual measures. Journal of Accounting and Economics, 39(1), 163–197. https://doi.org/10.1016/j.jacceco.2004.11.002
+
+Livnat, J., Smith, G., Suslava, K., & Tarlie, M. (2021). Board tenure and firm performance. Global Finance Journal, 47, Article 100535. https://doi.org/10.1016/j.gfj.2020.100535
+
+Sharma, V. D., & Iselin, E. R. (2012). The association between audit committee multiple-directorships, tenure, and financial misstatements. AUDITING: A Journal of Practice & Theory, 31(3), 149–175. https://doi.org/10.2308/ajpt-10290
+
+Sloan, R. G. (1996). Do stock prices fully reflect information in accruals and cash flows about future earnings? The Accounting Review, 71(3), 289–315.
+
+Vafeas, N. (2003). Length of board tenure and outside director independence. Journal of Business Finance & Accounting, 30(7–8), 1043–1064. https://doi.org/10.1111/1468-5957.05525 
+
+
+
+
+
+
+
